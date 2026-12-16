@@ -1,11 +1,5 @@
 # 07 — Biological Interpretation of Morphological Representations
 
-## Output conventions
-
-Scripts 01–04 use opaque black (`#000000`) axes, ticks, and ordinary text. Data colors, designated pathway/cluster labels, and labels inside channel bars retain their plotting styles. The shared export helper does not force every data line or error bar to black. Existing files require re-export to adopt the current style.
-
-Scripts 01–04 number figures consecutively from `figure1` in their actual export order within each invocation. All formats of one figure share a number. The output root contains `figure_index.csv`, mapping current names to the previous descriptive stems; a plot-only invocation numbers its own exports afresh. Plotting checks still run in automatically cleaned temporary storage, without persistent `qa/` or `qa_p.adjust/` directories. Optional parameter, validation and summary JSON outputs are omitted: parameters are saved as CSV and summaries are logged. Pathway gene sets, redraw inputs and numerical cache metadata required by later stages are retained. Historical filename examples below can be located through `figure_index.csv`.
-
 ## Pipeline Overview
 
 ```text
@@ -17,17 +11,7 @@ DeSCORT embeddings + normalized morphology + annotations
                     └── 04_cluster_enrichment: cluster enrichment bubble plots
 ```
 
-Steps 1–3 analyze the profile inputs for different purposes; Step 2 does not consume Step 1's PCA coordinates. Step 4 reads the enrichment table produced by Step 3.
-
-The four main entry points do not depend on these optional helpers:
-
-| Helper | Purpose |
-|---|---|
-| `export_figure12_illustrator.py` | Re-export cached Figure 12 with individually editable vector marks and optional outlined text for Illustrator. |
-| `plot_figure12_alternatives.py` | Export alternative line, heatmap, and lollipop views of cached Figure 12 statistics. |
-| `run_three_contexts.py` / `run_three_contexts.sh` | Batch-run selected steps for A549 DMEM, HeLa DMEM, and HeLa HPLM, with input checks and resume support. |
-
-For new neighbor queries, use `bash 01_umap_analysis.sh --stage query --query-gene GENE1 GENE2` with the matching dataset paths.
+Steps 1–3 analyze the profile inputs independently. The Step 3 example reuses pathway memberships exported in Step 1. Step 4 reads the enrichment table produced by Step 3.
 
 ## Before You Start
 
@@ -35,11 +19,12 @@ Complete [data preprocessing](../01_preprocess_data/README.md), then extract DeS
 
 This tutorial uses **cpg0021 A549 DMEM** as the example. Both inputs must preserve the gene and guide metadata needed for aggregation. It compares DeSCORT representations with original morphological features; it does not load a model or generate embeddings.
 
-Activate the environment and enter this tutorial directory:
+Activate the environment and enter this tutorial directory. Set `PYTHON_BIN` to the active Python for the launchers that default to a machine-specific interpreter.
 
 ```bash
 conda activate DeSCORT
 cd /absolute/path/tutorials/07_biological
+export PYTHON_BIN="$(command -v python)"
 ```
 Replace `/absolute/path/...` with actual absolute paths. The examples explicitly override the experiment input/output presets.
 
@@ -62,6 +47,16 @@ Replace `/absolute/path/...` with actual absolute paths. The examples explicitly
 The example uses plates `CP186A CP186B CP186C CP186D CP186E CP186F CP186G CP186H CP186N`. Input directories must directly contain the selected Parquet files: these biological entries do not recursively search subdirectories. Passing `--plates` without values removes the plate-name filter.
 
 Ensure the hit-list file exists. Step 1 enrichment requires a nonempty hit subset smaller than the background; using all genes as the query cannot define hit over-representation.
+
+Optional helpers from the original project are listed below for reference. These files are outside this checkout.
+
+| Helper | Purpose |
+|---|---|
+| `export_figure12_illustrator.py` | Re-export cached Figure 12 with individually editable vector marks and optional outlined text for Illustrator. |
+| `plot_figure12_alternatives.py` | Export alternative line, heatmap, and lollipop views of cached Figure 12 statistics. |
+| `run_three_contexts.py` / `run_three_contexts.sh` | Batch-run selected steps for A549 DMEM, HeLa DMEM, and HeLa HPLM, with input checks and resume support. |
+
+For new neighbor queries, use `bash 01_umap_analysis.sh --stage query --query-gene GENE1 GENE2` with the matching dataset paths.
 
 ## Step 1 — Analyze Gene Profiles, Pathway UMAPs, and Neighbors
 
@@ -288,7 +283,7 @@ bash 03_de_cluster.sh \
   --corum-file /absolute/path/annotations/CORUM_humanComplexes.txt \
   --string-file /absolute/path/annotations/STRING_data.csv \
   --pathway-snapshot /absolute/path/biological/A549_DMEM/annotations/pathway_membership.csv \
-  --selected-pathways-json /fse/home/wangyongyan/Project/CellPainting/DeSCORT/other_model/DeSCORT/tutorials/07_biological/03_de_cluster_selected_pathways.json \
+  --selected-pathways-json ./03_de_cluster_selected_pathways.json \
   --dataset-name A549_DMEM \
   --plates CP186A CP186B CP186C CP186D CP186E CP186F CP186G CP186H CP186N \
   --n-clusters 10 \
@@ -376,7 +371,11 @@ Adjusted mode uses the corresponding `_p.adjust` directories and suffixed parame
 
 <img src="../../result/07_biological/A549_DMEM/cluster3_enrichment.png" alt="Existing A549 cluster 3 enrichment bubble plot" width="600">
 
-## Complete Output Directory and File Contents
+## Output Directory Structure
+
+Scripts 01–04 use opaque black (`#000000`) axes, ticks, and ordinary text. Data colors, designated pathway/cluster labels, and labels inside channel bars retain their plotting styles. The shared export helper does not force every data line or error bar to black. Existing files require re-export to adopt the current style.
+
+Scripts 01–04 number figures consecutively from `figure1` in their actual export order within each invocation. All formats of one figure share a number. The output root contains `figure_index.csv`, mapping current names to the previous descriptive stems; a plot-only invocation numbers its own exports afresh. Plotting checks still run in automatically cleaned temporary storage, without persistent `qa/` or `qa_p.adjust/` directories. Optional parameter, validation and summary JSON outputs are omitted: parameters are saved as CSV and summaries are logged. Pathway gene sets, redraw inputs and numerical cache metadata required by later stages are retained. Use `figure_index.csv` to look up the descriptive filenames shown in the step examples.
 
 The existing A549 DMEM results use this final layout:
 
