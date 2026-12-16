@@ -1,12 +1,8 @@
 # 08 — Compound, CRISPR, and ORF Cross-Modality Analysis
 
-## Output conventions
-
-Steps 05–07 number presentation figures in actual export order, starting from `figure1` for each invocation. Formats of the same figure share a number; `figure_index.csv` maps new names to descriptive stems. Plotting checks use automatically cleaned temporary storage. Optional configuration/QA JSON files are omitted; parameters and execution status are recorded in CSV. Profile summaries, temporal settings, metadata-index signatures and microscopy `manifest.json` files are retained because downstream workflows read them. Microscopy channel and `merged_rgb` PNG names remain stable as reusable image assets; the montage is numbered.
+## Pipeline Overview
 
 This tutorial prepares three perturbation types for DeSCORT fine-tuning, extracts embeddings, compares them with original morphology, and retrieves representative microscopy fields.
-
-## Workflow
 
 ```text
 Normalized morphology + label/feature vocabularies
@@ -31,16 +27,19 @@ Normalized morphology + label/feature vocabularies
 
 UMAP is a visualization, not the space used for retrieval scores. The comparison workflow calculates cosine distances in the configured representation. Image queries are explicitly chosen in the image launcher's arrays; Step 7 does not automatically select candidates from Step 6.
 
-## Setup and Current Examples
+## Before You Start
 
 Follow the [installation guide](../../docs/installation.md), activate the environment, and enter this directory:
 
 ```bash
 conda activate DeSCORT
 cd /absolute/path/tutorials/08_three_type
+export PYTHON_BIN="$(command -v python)"
 ```
 
-Configure experiment paths and settings in each `.sh` file. Additional command-line arguments can override the options supplied by the launcher. Resource paths point to local datasets and checkpoints; these resources are not bundled with the package.
+Prepare normalized Parquet files and vocabulary pickles following [data preprocessing](../01_preprocess_data/README.md). Configure the data, checkpoint, and output paths in each launcher. In `01_process_data.sh`, `02_combined_dataset.sh`, `04_run_emb.sh`, and `07_get_image.sh`, replace the machine-specific Python script path with the matching script in this checkout. The launchers accept additional command-line overrides.
+
+### Supplied launcher presets
 
 | Scripts | Current preset |
 |---|---|
@@ -55,18 +54,107 @@ These are separate example configurations. For one end-to-end experiment, align 
 
 Steps 3–4 use GPU resources. Steps 5–7 operate on existing profiles or images without loading a DeSCORT checkpoint. Analysis code is implemented in [`descort.multimodality`](../../src/descort/multimodality); tutorial Python entries retain the main workflow and import its helpers.
 
-## Steps 01–04 — Prepare Data, Fine-Tune, and Extract Embeddings
+## Step 1 — Prepare Arrow Datasets
 
-These steps follow the existing preprocessing and training workflows; use their dedicated guides for detailed arguments and model configuration.
+Run [01_process_data.sh](01_process_data.sh) separately for each intended modality. Use the same label mapping, feature vocabulary, and selected feature list for datasets that will be combined. The supplied launcher processes U2OS Orf.
 
-| Entry | Purpose | Related guide |
-|---|---|---|
-| [01_process_data.sh](01_process_data.sh) | Convert each perturbation type into indexed training datasets | [Data preparation](../01_preprocess_data/README.md), [training-data processing](../02_pretrain/README.md) |
-| [02_combined_dataset.sh](02_combined_dataset.sh) | Concatenate processed Compound/Crispr/Orf datasets | [Pretraining workflow](../02_pretrain/README.md) |
-| [03_finetune.sh](03_finetune.sh) | Fine-tune an existing checkpoint on the combined dataset | [Fine-tuning](../03_finetune/README.md) |
-| [04_run_emb.sh](04_run_emb.sh) | Extract metadata-preserving embedding Parquets | [Embedding extraction](../03_finetune/README.md#step-3--extract-fine-tuned-cls-embeddings) |
+### Key arguments
 
-Prepare each intended modality separately before combining datasets. The active Step 1 launcher processes Orf only; the merger does not enforce that all three perturbation types exist. For downstream analysis, organize extracted embeddings as:
+| Argument | Description |
+|---|---|
+| `--source_data_paths` | Normalized Parquet directory or directories |
+| `--key_gene_column` | Perturbation label column, set to `Metadata_Treatment` in the launcher |
+| `--gene2index_pkl` | Label-to-ID mapping shared across modalities |
+| `--feature2index_pkl` / `--need_feature_list_pkl` | Feature vocabulary and selected feature list |
+| `--train_output_dir` / `--train_save_dir` | Per-file dataset shards and merged modality dataset |
+
+### Example
+
+```bash
+bash 01_process_data.sh
+```
+
+Repeat with the source and output paths for each modality. See [Step 1 of the pretraining tutorial](../02_pretrain/README.md#step-1--prepare-arrow-datasets) for the data preparation arguments.
+
+### Output
+
+Each modality has a merged Arrow dataset under its own `train_merged_data/` directory.
+
+## Step 2 — Combine Prepared Datasets
+
+Use [02_combined_dataset.sh](02_combined_dataset.sh) to concatenate the prepared datasets. Check that the root contains all intended modalities before running.
+
+### Key arguments
+
+| Argument | Description |
+|---|---|
+| `--base_dir` | Parent directory containing the prepared modality directories |
+| `--subdir_name` | Dataset subdirectory to load, usually `train_merged_data` |
+| `--exclude` | Directory names to skip, including `all_data` in the supplied launcher |
+| `--save_path` | Combined Arrow dataset directory |
+
+### Example
+
+```bash
+bash 02_combined_dataset.sh \
+  --base_dir /absolute/path/processed/A549 \
+  --save_path /absolute/path/processed/A549/all_data
+```
+
+### Output
+
+The launcher writes the combined dataset to `all_data/` in this example. Use that directory as the training input for Step 3.
+
+## Step 3 — Fine-Tune the Pretrained Model
+
+Use [03_finetune.sh](03_finetune.sh) with the combined Arrow dataset and an existing representation checkpoint. See the [fine-tuning tutorial](../03_finetune/README.md#step-2--fine-tune-the-pretrained-model) for model and training settings.
+
+### Key arguments and presets
+
+| Argument | Description |
+|---|---|
+| `--train_dataset_path` | Combined Arrow dataset from Step 2 |
+| `--pretrianed_model_path` | Input checkpoint directory. Use the spelling shown here for this entry point. |
+| `--output_dir` | Training output directory |
+| `--num_train_epochs` | Maximum of 300 in the supplied A549 preset, with training-loss early stopping enabled |
+
+### Example
+
+Set the DeepSpeed configuration path and GPU selection in the launcher to match your environment.
+
+```bash
+bash 03_finetune.sh
+```
+
+### Output
+
+The final checkpoint is saved to `<output_dir>/models/`.
+
+## Step 4 — Extract Fine-Tuned CLS Embeddings
+
+Use [04_run_emb.sh](04_run_emb.sh) to extract embeddings from normalized Parquet profiles. See [Step 3 of the fine-tuning tutorial](../03_finetune/README.md#step-3--extract-fine-tuned-cls-embeddings) for the extraction arguments.
+
+### Key arguments
+
+| Argument | Description |
+|---|---|
+| `--pretrained_model_path` | Fine-tuned checkpoint directory |
+| `--source_data_paths` | Normalized Parquet directories for the modalities to analyze |
+| `--gene2index_pkl` / `--feature2index_pkl` / `--need_feature_list_pkl` | Vocabulary and feature selection for the experiment |
+| `--save_path` | Embedding output root |
+| `--device` | Inference device. The launcher uses `cuda:1`. |
+
+### Example
+
+Configure the inputs, checkpoint, device, and log path. The supplied launcher selects U2OS Orf and an existing U2OS checkpoint.
+
+```bash
+bash 04_run_emb.sh
+```
+
+### Output
+
+Extract all three modalities for the paired analysis in Step 5. The embedding Parquets preserve `Metadata_Treatment`, compound names/IDs, CRISPR guide/sample IDs, and plate/well metadata.
 
 ```text
 embedding_root/
@@ -75,9 +163,7 @@ embedding_root/
 └── Orf/<batch>/<plate>.parquet
 ```
 
-Preserve `Metadata_Treatment`, compound names/IDs, CRISPR guide/sample IDs, and plate/well metadata. Check the GPU selection, external DeepSpeed configuration path, checkpoint, and output directories in Steps 3–4 before running.
-
-## Step 05 — UMAP and Cross-Modality Similarity
+## Step 5 — UMAP and Cross-Modality Similarity
 
 [05_umap.py](05_umap.py) uses helpers in [multimodality/umap.py](../../src/descort/multimodality/umap.py). It supports model-only, Original-only, and paired analysis.
 
@@ -96,7 +182,7 @@ All selected plates, batches, and times are pooled within each modality. Compoun
 
 PCA is fitted independently for model and Original profiles. Cosine distances and rankings are calculated in PCA or native feature space, before UMAP. Independently fitted UMAP coordinates cannot be compared as a shared coordinate system.
 
-### Configuration and commands
+### Key arguments and presets
 
 | Setting | Default |
 |---|---|
@@ -113,6 +199,8 @@ PCA is fitted independently for model and Original profiles. Cosine distances an
 | `figure_formats` | `png pdf`; also supports `svg` and `tiff` |
 | `dpi` | 450 |
 | `output_dir` | `result/05_umap/A549_150epochs/` |
+
+### Example
 
 ```bash
 bash 05_umap.sh --dry-run
@@ -139,7 +227,7 @@ The dry-run checks schemas and metadata; full numerical validation occurs during
 
 The four figures cover closest Compound–CRISPR targets in UMAP, pairwise cosine distances, the three modality-pair similarity distributions, and the Compound–ORF-ranked UMAP. The per-gene Compound–ORF similarity ranking is retained as a CSV rather than a separate ranking figure. The mean-three-pair-ranked UMAP is no longer generated. Figure-check JSON/log files use temporary storage; dependency-bearing profile summaries are retained; other configuration snapshots are recorded as CSV.
 
-## Step 06 — Compare Representations and Calculate MRR / Hit
+## Step 6 — Compare Representations and Calculate MRR / Hit
 
 [06_compare.py](06_compare.py) uses [multimodality/comparison.py](../../src/descort/multimodality/comparison.py) and [multimodality/temporal_retrieval.py](../../src/descort/multimodality/temporal_retrieval.py). Temporal retrieval is built into the package; no external `05_MRR_hit.py` is required.
 
@@ -154,7 +242,7 @@ The four figures cover closest Compound–CRISPR targets in UMAP, pairwise cosin
 
 Temporal manifests come from the corresponding mAP result roots. The reference seed's `ap_scores_dict.pickle` supplies target gene sets, not the AP scores used to calculate MRR. Original and model well identities are checked before retrieval.
 
-### Configuration and commands
+### Key arguments and presets
 
 | Setting | Default |
 |---|---|
@@ -178,6 +266,8 @@ Temporal manifests come from the corresponding mAP result roots. The reference s
 | `figure_formats` | `png pdf`; also supports `svg` and `tiff` |
 | `dpi` | 600 |
 | `output_dir` | `result/06_compare/A549_150epochs/` |
+
+### Example
 
 ```bash
 bash 06_compare.sh --dry-run
@@ -210,7 +300,7 @@ Step 6 now applies temporal stability filtering automatically to A (annotated) a
 
 Figures are numbered in actual export order. A full `comparison temporal` run exports 11 figures: (1) Top-k overlap, (2) distance distributions, (3) pooled MRR, (4) combined Hit@5/10/20, (5–7) modality-specific Hit bars/lines, (8) combined three-panel Hit bars/lines, and (9–11) temporal overall retrieval, MRR, and Hit@5. The distance scatter, four-panel Hit figure, and four individual Hit@K figures are no longer generated; numerical tables remain. Additional formats share the same number. Use `figure_index.csv` to find an export by its descriptive stem. Single-stage runs start their own numbering. Existing historical files are not removed automatically.
 
-### Saved results
+### Output
 
 | Relative to `result/06_compare/A549_150epochs/` | Content |
 |---|---|
@@ -234,11 +324,13 @@ Figures are numbered in actual export order. A full `comparison temporal` run ex
 
 After Step 6, pooled-profile figures are saved under `result/06_compare/A549_150epochs/profile_comparison/figures/`, with actual numbered filenames recorded in `figure_index.csv`. These experiment outputs are not included in the package; run the comparison to generate them. Single-stage runs start figure numbering from 1 and write a new index for that invocation. Rerun the temporal stage to apply the integrated filter to historical outputs; deleting the old standalone filter scripts does not update existing CSVs.
 
-## Step 07 — Retrieve Five-Channel Microscopy Fields
+## Step 7 — Retrieve Five-Channel Microscopy Fields
 
 [07_get_image.py](07_get_image.py) uses [multimodality/get_image.py](../../src/descort/multimodality/get_image.py). It matches perturbation annotations to `load_data.csv`, resolves public S3 image URLs, downloads the five original TIFF channels, and renders color PNGs.
 
-Configure the query arrays in [07_get_image.sh](07_get_image.sh):
+### Key arguments and presets
+
+Configure the query arrays in [07_get_image.sh](07_get_image.sh).
 
 ```bash
 compound_queries=()
@@ -269,6 +361,8 @@ Set an unused query type to `()`. Gene names match annotated Treatment targets; 
 | `dpi` | 600 |
 | `output_dir` | `07_get_image_results/` |
 
+### Example
+
 ```bash
 # Inspect the selected fields before downloading TIFFs.
 bash 07_get_image.sh --dry-run
@@ -282,7 +376,9 @@ bash 07_get_image.sh --all-sites --all-fields
 
 The dry-run writes a download plan without fetching image TIFFs or rendering. Missing image-location CSVs may still be downloaded. `--sync-metadata` refreshes location metadata; `--rebuild-index` rebuilds the well-index cache. The script reuses existing TIFFs and does not copy the large annotation table into the tutorial directory.
 
-Each selected field is saved under:
+### Output
+
+Each selected field uses the following directory structure.
 
 ```text
 07_get_image_results/<query>_<type>/<cell_line>/<batch>/time_<hours>h/<plate>/<well>/site_<NN>/
@@ -296,3 +392,17 @@ Each selected field is saved under:
 Query roots also contain `matching_wells.csv`, `download_plan.csv`, and, after rendering, `run_summary.csv`.
 
 Channels use fixed Fiji/ImageJ LUTs and raw-intensity display ranges: Mito/ch1 Red (1078–10191), AGP/ch2 Orange Hot (426–22225), RNA/ch3 Yellow (360–33716), ER/ch4 Green (238–14272), and DNA/ch5 Cyan (238–20508). All five pseudocolored channels are combined using ImageJ Composite Max, taking the maximum separately for each RGB component. The same display ranges are shared across fields; no percentile stretch or post-merge normalization is applied. Raw 16-bit TIFFs are retained. Individual channel and merged PNGs keep their native pixel dimensions; DPI metadata does not add microscope resolution. The montage is rendered at the requested DPI. ImageJ render plans, validation JSON and check logs are temporary; `manifest.json` retains the field/channel provenance needed by downstream re-rendering.
+
+## Output Directory Structure
+
+The supplied analysis and microscopy launchers use these output roots.
+
+```text
+result/
+├── 05_umap/A549_150epochs/     # Aggregated profiles and UMAP figures
+└── 06_compare/A549_150epochs/  # Pooled and temporal retrieval results
+
+07_get_image_results/         # Microscopy fields and download manifests
+```
+
+Steps 05–07 number presentation figures in actual export order, starting from `figure1` for each invocation. Formats of the same figure share a number; `figure_index.csv` maps new names to descriptive stems. Plotting checks use automatically cleaned temporary storage. Optional configuration/QA JSON files are omitted; parameters and execution status are recorded in CSV. Profile summaries, temporal settings, metadata-index signatures and microscopy `manifest.json` files are retained because downstream workflows read them. Microscopy channel and `merged_rgb` PNG names remain stable as reusable image assets; the montage is numbered.
