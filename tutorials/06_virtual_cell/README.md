@@ -1,18 +1,42 @@
 # 06 — Generate Virtual Cell Profiles from Controls
 
+## Pipeline Overview
+
+```text
+    Normalized control Parquet + request CSV + trained predictor
+                                 │
+                                 ▼
+         ┌──────────────────────────────────────────────┐
+         │            generate_from_control             │
+         │ Validate inputs and the training feature axis │
+         │ Sample controls for each requested condition │
+         │        Predict perturbed morphology          │
+         └──────────────────────┬───────────────────────┘
+                                │
+                                ▼
+                 Generated morphological Parquet
+```
+
+## Before You Start
+
 Generate predicted Cell Painting morphological profiles from normalized control profiles, with the perturbations and output counts specified in a CSV file.
 
 This workflow uses a trained **DeSCORTForPerturbPrediction** model. It supports the CRISPR and Compound models used for cell-line transfer and unseen-gene generation. Use the checkpoint and training resources for the intended task. A foundation representation model cannot replace a trained perturbation predictor.
 
-Generation can run independently after training. It does not require the Arrow test dataset used by Step 3 of the training/evaluation workflow, or the metric calculation in Step 4.
+Generation can run independently after training using the trained checkpoint and resources below. The separate training and evaluation workflows live under `cell_line_transfer/` and `unseen_gene_generation/`.
 
 - Entry point: [generate_from_control.py](generate_from_control.py)
 - Bash launcher: [generate_from_control.sh](generate_from_control.sh)
 - Argument parsing and input validation: [src/descort/vc/generate_from_control.py](../../src/descort/vc/generate_from_control.py)
 
-## 1. Prepare the Inputs
+Follow the [installation guide](../../docs/installation.md), activate the environment, and enter this tutorial directory. The launcher uses a relative Python filename.
 
-You need:
+```bash
+conda activate DeSCORT
+cd /absolute/path/tutorials/06_virtual_cell
+```
+
+### Required inputs
 
 | Input | Requirement |
 |---|---|
@@ -24,11 +48,13 @@ You need:
 | Feature vocabulary | The feature-name-to-integer-ID mapping used in training |
 | Ordered training feature list | Required if the checkpoint does not save `population_feature_ids` |
 
-Use morphological feature values, **not CLS embeddings**. Input normalization and feature processing must match training.
+Use normalized morphological feature values and match the normalization and feature processing used in training.
 
 The Parquet must contain the label column specified by `--pert_col`. Its controls are selected by exact equality with `--control_label`.
 
-### Request CSV
+## Step 1 — Prepare the Generation Requests
+
+### Example request CSV
 
 ```text
 pert_col,number
@@ -49,7 +75,7 @@ For example, if the CSV also uses `Metadata_Treatment` as its column name, pass 
 
 For CRISPR, request labels must match the training gene vocabulary. For Compound, use the SMILES strings in the training SMILES vocabulary; do not substitute unmapped drug names. Quote SMILES containing commas according to CSV rules. The script uses existing condition vectors and does not calculate new ESM2 or Morgan vectors.
 
-## 2. Confirm the Training Feature Order
+## Step 2 — Confirm the Training Feature Order
 
 The script uses the checkpoint's saved `population_feature_ids` preferentially.
 
@@ -57,51 +83,9 @@ The current CRISPR fine-tuning entry point does not explicitly save this field. 
 
 The feature vocabulary must match training. For checkpoints without a saved axis, the same ordered-feature-list requirement applies to Compound models as well.
 
-## 3. Run Generation
+## Step 3 — Generate Perturbed Profiles
 
-Activate the project environment and enter this tutorial directory. The launcher uses a relative Python filename, so run it from this directory. Replace the example paths with your actual inputs and outputs.
-
-```bash
-conda activate DeSCORT
-cd /path/to/DeSCORT/tutorials/06_virtual_cell
-```
-
-### CRISPR
-
-```bash
-bash generate_from_control.sh \
-  --pretrained_model_path /absolute/path/crispr/models \
-  --parquet_path /absolute/path/normalized_profiles.parquet \
-  --csv_path /absolute/path/generation_requests.csv \
-  --pert_col Metadata_Foci_Barcode_MatchedTo_GeneCode \
-  --control_label nontargeting \
-  --perturbation2index_pkl /absolute/path/gene2index.pkl \
-  --index2condition_pkl /absolute/path/index2esm2.pkl \
-  --feature2index_pkl /absolute/path/feature2index.pkl \
-  --need_feature_list_pkl /absolute/path/training_feature_order.pkl \
-  --output_path /absolute/path/crispr_generated.parquet
-```
-
-### Compound
-
-Use the same launcher with the Compound model, label column, and condition resources:
-
-```bash
-bash generate_from_control.sh \
-  --pretrained_model_path /absolute/path/compound/models \
-  --parquet_path /absolute/path/compound_normalized.parquet \
-  --csv_path /absolute/path/compound_requests.csv \
-  --pert_col Metadata_SMILES \
-  --control_label nontargeting \
-  --perturbation2index_pkl /absolute/path/smiles2index.pkl \
-  --index2condition_pkl /absolute/path/index2morgan.pkl \
-  --feature2index_pkl /absolute/path/feature2index.pkl \
-  --output_path /absolute/path/compound_generated.parquet
-```
-
-`Metadata_SMILES` is an example label column. Use the column and control label actually present in your Parquet. The CSV still defaults to `pert_col,number`, with perturbation values matching the training SMILES vocabulary. Add `--need_feature_list_pkl /absolute/path/training_feature_order.pkl` if this checkpoint has no saved feature axis.
-
-## 4. Parameters and Sampling Behavior
+### Key arguments
 
 | Argument | Meaning or default |
 |---|---|
@@ -123,6 +107,47 @@ bash generate_from_control.sh \
 | `--replacement` | `auto`, `never`, or `always`; default `auto` |
 | `--overwrite` | Allow replacement of an existing output file; refused by default |
 
+### Example
+
+Replace the example paths with your actual inputs and outputs.
+
+#### CRISPR
+
+```bash
+bash generate_from_control.sh \
+  --pretrained_model_path /absolute/path/crispr/models \
+  --parquet_path /absolute/path/normalized_profiles.parquet \
+  --csv_path /absolute/path/generation_requests.csv \
+  --pert_col Metadata_Foci_Barcode_MatchedTo_GeneCode \
+  --control_label nontargeting \
+  --perturbation2index_pkl /absolute/path/gene2index.pkl \
+  --index2condition_pkl /absolute/path/index2esm2.pkl \
+  --feature2index_pkl /absolute/path/feature2index.pkl \
+  --need_feature_list_pkl /absolute/path/training_feature_order.pkl \
+  --output_path /absolute/path/crispr_generated.parquet
+```
+
+#### Compound
+
+Use the same launcher with the Compound model, label column, and condition resources:
+
+```bash
+bash generate_from_control.sh \
+  --pretrained_model_path /absolute/path/compound/models \
+  --parquet_path /absolute/path/compound_normalized.parquet \
+  --csv_path /absolute/path/compound_requests.csv \
+  --pert_col Metadata_SMILES \
+  --control_label nontargeting \
+  --perturbation2index_pkl /absolute/path/smiles2index.pkl \
+  --index2condition_pkl /absolute/path/index2morgan.pkl \
+  --feature2index_pkl /absolute/path/feature2index.pkl \
+  --output_path /absolute/path/compound_generated.parquet
+```
+
+`Metadata_SMILES` is an example label column. Use the column and control label actually present in your Parquet. The CSV still defaults to `pert_col,number`, with perturbation values matching the training SMILES vocabulary. Add `--need_feature_list_pkl /absolute/path/training_feature_order.pkl` if this checkpoint has no saved feature axis.
+
+### Sampling behavior
+
 For each CSV request:
 
 - `auto`: sample controls without replacement if the requested count fits the control pool; otherwise sample with replacement.
@@ -135,7 +160,7 @@ The sequence length comes from the checkpoint's `max_seq_len`. Excess features a
 
 The model determines whether predictions are direct or residual. Do not add the controls again outside the model.
 
-## 5. Output
+### Output
 
 The output contains exactly the sum of the CSV `number` values, preserving request order. Only generated profiles are saved; original controls, observed perturbation profiles, and mean baselines are not appended.
 
